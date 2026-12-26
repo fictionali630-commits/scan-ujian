@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Absensi Ujian</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<main class="container py-3" style="max-width:520px">
+  <h1 class="h5 mb-3" id="judul">Scan Absensi Ujian</h1>
+
+  <section id="masuk">
+    <label class="form-label" for="url">Link Web App (berakhiran /exec)</label>
+    <input id="url" class="form-control mb-2" type="url">
+    <label class="form-label" for="nama">Nama Anda Siapa ?</label>
+    <input id="nama" class="form-control mb-3" autocapitalize="none">
+    <button id="btnMasuk" class="btn btn-success w-100">Masuk</button>
+  </section>
+
+  <section id="scan" class="d-none">
+    <select id="mapel" class="form-select mb-2"></select>
+    <div id="reader" class="mb-2"></div>
+    <button id="btnKamera" class="btn btn-success w-100 mb-3">Mulai kamera</button>
+    <ul id="riwayat" class="list-group"></ul>
+  </section>
+
+  <div id="pesan" class="alert mt-3 d-none" role="status"></div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let url = '', token = '', kamera = null, sibuk = false, terakhir = { kunci: '', waktu: 0 };
+
+// Link Web App diingat di HP ini saja, tidak ditulis di dalam file
+try { $('url').value = localStorage.getItem('gasUrl') || ''; } catch (e) {}
+if (location.hash.length > 1) $('url').value = decodeURIComponent(location.hash.slice(1));
+
+function pesan(teks, ok) {
+  $('pesan').textContent = teks;
+  $('pesan').className = 'alert mt-3 alert-' + (ok ? 'success' : 'danger');
+}
+
+async function kirim(data) {
+  // Body teks biasa agar tidak diblokir aturan CORS
+  const res = await fetch(url, { method: 'POST', body: JSON.stringify(data) });
+  let hasil;
+  try { hasil = await res.json(); }
+  catch (e) { throw new Error('Jawaban tidak dikenali. Cek link dan akses Deploy (Anyone).'); }
+  if (hasil.error) throw new Error(hasil.error);
+  return hasil;
+}
+
+async function keLogin() {
+  token = '';
+  if (kamera) {
+    const k = kamera;
+    kamera = null;
+    try { await k.stop(); k.clear(); } catch (e) {}
+  }
+  $('btnKamera').disabled = false;
+  $('scan').classList.add('d-none');
+  $('masuk').classList.remove('d-none');
+}
+
+$('btnMasuk').onclick = async () => {
+  url = $('url').value.trim();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) return pesan('Link harus dari script.google.com dan berakhiran /exec.', false);
+  $('btnMasuk').disabled = true;
+  pesan('Menghubungi server...', true);
+  try {
+    token = (await kirim({ aksi: 'login', nama: $('nama').value })).token;
+    const data = await kirim({ aksi: 'mapel', token });
+    try { localStorage.setItem('gasUrl', url); } catch (e) {}
+    $('mapel').replaceChildren(new Option('Pilih mapel', ''), ...data.mapel.map(m => new Option(m)));
+    $('judul').textContent = 'Scan Absensi: ' + data.user.nama;
+    $('masuk').classList.add('d-none');
+    $('scan').classList.remove('d-none');
+    pesan('Pilih mapel, lalu mulai kamera.', true);
+  } catch (e) { pesan(e.message, false); }
+  $('btnMasuk').disabled = false;
+};
+
+async function terbaca(teks) {
+  const nis = teks.trim(), mapel = $('mapel').value, kunci = nis + '|' + mapel;
+  if (sibuk || (kunci === terakhir.kunci && Date.now() - terakhir.waktu < 5000)) return;
+  if (!mapel) return pesan('Pilih mapel dulu.', false);
+  sibuk = true;
+  terakhir = { kunci, waktu: Date.now() };
+  pesan('Mencatat NIS ' + nis + '...', true);
+  try {
+    const r = await kirim({ aksi: 'absen', token, nis, mapel });
+    pesan(r.message, r.ok);
+    if (r.ok) {
+      const li = document.createElement('li');
+      li.className = 'list-group-item';
+      li.textContent = new Date().toLocaleTimeString('id-ID') + '  ' + r.message;
+      $('riwayat').prepend(li);
+      if (navigator.vibrate) navigator.vibrate(150);
+    }
+  } catch (e) {
+    terakhir.kunci = ''; // boleh langsung dicoba lagi
+    pesan(e.message, false);
+    if (e.message.startsWith('Sesi habis')) await keLogin();
+  }
+  setTimeout(() => sibuk = false, 1500);
+}
+
+$('btnKamera').onclick = async () => {
+  if (!$('mapel').value) return pesan('Pilih mapel dulu.', false);
+  $('btnKamera').disabled = true;
+  try {
+    kamera = new Html5Qrcode('reader');
+    await kamera.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, terbaca);
+  } catch (e) {
+    kamera = null;
+    $('btnKamera').disabled = false;
+    pesan('Kamera gagal dibuka: ' + e, false);
+  }
+};
+</script>
+</body>
+</html>
