@@ -1,124 +1,46 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scan Absensi Ujian</title>
-<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
-</head>
-<body class="bg-light">
-<main class="container py-3" style="max-width:520px">
-  <h1 class="h5 mb-3" id="judul">Scan Absensi Ujian</h1>
-
-  <section id="masuk">
-    <label class="form-label" for="url">Link Web App (berakhiran /exec)</label>
-    <input id="url" class="form-control mb-2" type="url">
-    <label class="form-label" for="nama">Nama Anda Siapa ?</label>
-    <input id="nama" class="form-control mb-3" autocapitalize="none">
-    <button id="btnMasuk" class="btn btn-success w-100">Masuk</button>
-  </section>
-
-  <section id="scan" class="d-none">
-    <select id="mapel" class="form-select mb-2"></select>
-    <div id="reader" class="mb-2"></div>
-    <button id="btnKamera" class="btn btn-success w-100 mb-3">Mulai kamera</button>
-    <ul id="riwayat" class="list-group"></ul>
-  </section>
-
-  <div id="pesan" class="alert mt-3 d-none" role="status"></div>
-</main>
-
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scan Absensi</title>
+<style>body{margin:0 auto;max-width:480px;padding:16px;font-family:system-ui,sans-serif;background:#f4f8f5;color:#12261c}input,select,button{box-sizing:border-box;width:100%;padding:14px;margin:5px 0;font-size:16px;border:1px solid #cfe0d5;border-radius:12px}button{background:#14683f;color:#fff;font-weight:700}#st{position:sticky;top:0;z-index:5;padding:14px;border-radius:12px;background:#eaf5ee;font-weight:700}[hidden]{display:none}</style></head><body>
+<h2>Scan Absensi</h2><div id="st">Masuk dengan nama pengawas.</div>
+<div id="in"><input id="api" placeholder="URL web app (…/exec)"><input id="nama" placeholder="Nama pengawas"><button id="login">Masuk</button></div>
+<div id="app" hidden><input id="tgl" type="date"><select id="mapel"></select><select id="kelas"></select><button id="cam">Nyalakan kamera</button><div id="reader"></div><input id="no" placeholder="Nomor ujian jika QR rusak"><button id="manual">Catat hadir</button></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-let url = '', token = '', kamera = null, sibuk = false, terakhir = { kunci: '', waktu: 0 };
-
-// Link Web App diingat di HP ini saja, tidak ditulis di dalam file
-try { $('url').value = localStorage.getItem('gasUrl') || ''; } catch (e) {}
-if (location.hash.length > 1) $('url').value = decodeURIComponent(location.hash.slice(1));
-
-function pesan(teks, ok) {
-  $('pesan').textContent = teks;
-  $('pesan').className = 'alert mt-3 alert-' + (ok ? 'success' : 'danger');
+const $=i=>document.getElementById(i),say=(t,c)=>{$('st').textContent=t;$('st').style.background=c||'#eaf5ee'};
+let token='',busy=false,last='',scanner;
+const fromLink=new URLSearchParams(location.hash.slice(1)).get('api');
+$('api').value=fromLink||localStorage.getItem('api')||'';$('nama').value=localStorage.getItem('nama')||'';
+$('api').hidden=!!$('api').value;
+async function post(d){
+  const u=$('api').value.trim();
+  if(!u.startsWith('https://script.google.com/'))throw Error('URL web app tidak valid.');
+  return (await fetch(u,{method:'POST',body:JSON.stringify(d)})).json();
 }
-
-async function kirim(data) {
-  // Body teks biasa agar tidak diblokir aturan CORS
-  const res = await fetch(url, { method: 'POST', body: JSON.stringify(data) });
-  let hasil;
-  try { hasil = await res.json(); }
-  catch (e) { throw new Error('Jawaban tidak dikenali. Cek link dan akses Deploy (Anyone).'); }
-  if (hasil.error) throw new Error(hasil.error);
-  return hasil;
-}
-
-async function keLogin() {
-  token = '';
-  if (kamera) {
-    const k = kamera;
-    kamera = null;
-    try { await k.stop(); k.clear(); } catch (e) {}
-  }
-  $('btnKamera').disabled = false;
-  $('scan').classList.add('d-none');
-  $('masuk').classList.remove('d-none');
-}
-
-$('btnMasuk').onclick = async () => {
-  url = $('url').value.trim();
-  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) return pesan('Link harus dari script.google.com dan berakhiran /exec.', false);
-  $('btnMasuk').disabled = true;
-  pesan('Menghubungi server...', true);
-  try {
-    token = (await kirim({ aksi: 'login', nama: $('nama').value })).token;
-    const data = await kirim({ aksi: 'mapel', token });
-    try { localStorage.setItem('gasUrl', url); } catch (e) {}
-    $('mapel').replaceChildren(new Option('Pilih mapel', ''), ...data.mapel.map(m => new Option(m)));
-    $('judul').textContent = 'Scan Absensi: ' + data.user.nama;
-    $('masuk').classList.add('d-none');
-    $('scan').classList.remove('d-none');
-    pesan('Pilih mapel, lalu mulai kamera.', true);
-  } catch (e) { pesan(e.message, false); }
-  $('btnMasuk').disabled = false;
+const opt=(el,first,list)=>{el.innerHTML='';[['',first],...list.map(x=>[x,x])].forEach(([v,t])=>el.add(new Option(t,v)))};
+$('login').onclick=async()=>{
+  say('Memeriksa...');
+  try{const r=await post({aksi:'login',nama:$('nama').value});if(!r.ok)return say(r.msg,'#fdecea');
+    token=r.token;localStorage.setItem('api',$('api').value);localStorage.setItem('nama',r.nama);
+    opt($('mapel'),'Pilih mata pelajaran',r.mapel);opt($('kelas'),'Semua kelas',r.kelas);
+    const n=new Date();$('tgl').value=new Date(n-n.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+    $('in').hidden=true;$('app').hidden=false;say('Pilih mata pelajaran, lalu nyalakan kamera.');
+  }catch(e){$('api').hidden=false;say('Gagal terhubung: '+e.message,'#fdecea')}
 };
-
-async function terbaca(teks) {
-  const nis = teks.trim(), mapel = $('mapel').value, kunci = nis + '|' + mapel;
-  if (sibuk || (kunci === terakhir.kunci && Date.now() - terakhir.waktu < 5000)) return;
-  if (!mapel) return pesan('Pilih mapel dulu.', false);
-  sibuk = true;
-  terakhir = { kunci, waktu: Date.now() };
-  pesan('Mencatat NIS ' + nis + '...', true);
-  try {
-    const r = await kirim({ aksi: 'absen', token, nis, mapel });
-    pesan(r.message, r.ok);
-    if (r.ok) {
-      const li = document.createElement('li');
-      li.className = 'list-group-item';
-      li.textContent = new Date().toLocaleTimeString('id-ID') + '  ' + r.message;
-      $('riwayat').prepend(li);
-      if (navigator.vibrate) navigator.vibrate(150);
-    }
-  } catch (e) {
-    terakhir.kunci = ''; // boleh langsung dicoba lagi
-    pesan(e.message, false);
-    if (e.message.startsWith('Sesi habis')) await keLogin();
-  }
-  setTimeout(() => sibuk = false, 1500);
+async function catat(qr){
+  const key=[qr,$('tgl').value,$('mapel').value].join();
+  if(busy||key===last)return;
+  if(!$('mapel').value)return say('Pilih mata pelajaran dulu.','#fff4d6');
+  busy=true;say('Menyimpan...');
+  try{const r=await post({aksi:'scan',token,qr,tanggal:$('tgl').value,mapel:$('mapel').value,kelas:$('kelas').value});
+    say(r.msg,r.ok?(r.duplicate?'#fff4d6':'#bfe8cd'):'#fdecea');
+    if(r.ok){last=key;navigator.vibrate&&navigator.vibrate(150)}
+    if(r.auth===false){$('in').hidden=false;$('app').hidden=true}
+  }catch(e){say('Belum tersimpan. Periksa sinyal dan scan ulang.','#fdecea')}
+  busy=false;
 }
-
-$('btnKamera').onclick = async () => {
-  if (!$('mapel').value) return pesan('Pilih mapel dulu.', false);
-  $('btnKamera').disabled = true;
-  try {
-    kamera = new Html5Qrcode('reader');
-    await kamera.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, terbaca);
-  } catch (e) {
-    kamera = null;
-    $('btnKamera').disabled = false;
-    pesan('Kamera gagal dibuka: ' + e, false);
-  }
+$('cam').onclick=async()=>{
+  try{scanner=scanner||new Html5Qrcode('reader');if(scanner.isScanning)return;
+    await scanner.start({facingMode:'environment'},{fps:10,qrbox:230},catat);say('Kamera aktif. Arahkan ke QR santri.');
+  }catch(e){say('Kamera tidak dapat dibuka. Izinkan akses kamera.','#fdecea')}
 };
-</script>
-</body>
-</html>
+$('manual').onclick=()=>$('no').value.trim()&&catat($('no').value.trim());
+</script></body></html>
